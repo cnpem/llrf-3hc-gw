@@ -122,4 +122,25 @@ begin
             adc_data_arr(chan)'left downto 0
         );
   end generate gen_framework_conn;
+
+  ------------------------------------------------------------------------------
+  -- Unused optical-link interfaces
+  ------------------------------------------------------------------------------
+  -- The SIS8300KU BSP keeps the LL-link transmit FIFOs instantiated even when
+  -- the custom logic does not transmit optical data. Therefore, the optical
+  -- data clock must remain connected to an active clock. Keep transmission
+  -- disabled by holding tvalid low.
+  ------------------------------------------------------------------------------
+  gen_unused_optical_links :
+  for chan in 0 to ESSFFW_NR_OPT_CHANNELS-1 generate
+  begin
+    framework_core_o.fiber_opt(chan).data_clk <=
+      framework_core_i.processing_clock;
+
+    framework_core_o.fiber_opt(chan).tx_tdata <=
+      (others => '0');
+
+    framework_core_o.fiber_opt(chan).tx_tvalid <=
+      '0';
+  end generate gen_unused_optical_links;
 end architecture structural;
