@@ -22,10 +22,10 @@ library ieee;
   use ieee.std_logic_1164.all;
 
 library general_cores;
+  use general_cores.wishbone_pkg.all;
 
 library work;
   use work.llrf_3hc_pkg.all;
-  use work.wishbone_pkg.all;
 
 entity llrf_3hc_dsp is
   generic (
@@ -84,6 +84,11 @@ entity llrf_3hc_dsp is
     wb_cic_q_wb_arr_i               : in  t_wishbone_slave_in_array;
     wb_cic_q_wb_arr_o               : out t_wishbone_slave_out_array;
 
+    -- 2D linear transformation
+    -- Domain: clk_sys_i
+    wb_lt_wb_arr_i                  : in  t_wishbone_slave_in_array;
+    wb_lt_wb_arr_o                  : out t_wishbone_slave_out_array;
+
     ----------------------------------------------------------------------------
     -- Diagnostics
     ----------------------------------------------------------------------------
@@ -138,7 +143,24 @@ entity llrf_3hc_dsp is
                                           );
     diag_cic_q_valid_arr_o            : out std_logic_vector(
                                               g_NUM_ADC_CHANNELS-1 downto 0
-                                          )
+                                            );
+
+    -- 2D linear transformation
+    -- Format: signed Q(g_ADC_DATA_WIDTH+1).0
+    -- Domain: clk_sampling_i
+    diag_lt_i_arr_o                   : out t_slv_arr(
+                                              g_NUM_ADC_CHANNELS-1 downto 0
+                                            )(
+                                              g_ADC_DATA_WIDTH downto 0
+                                            );
+    diag_lt_q_arr_o                   : out t_slv_arr(
+                                              g_NUM_ADC_CHANNELS-1 downto 0
+                                            )(
+                                              g_ADC_DATA_WIDTH downto 0
+                                            );
+    diag_lt_valid_arr_o               : out std_logic_vector(
+                                              g_NUM_ADC_CHANNELS-1 downto 0
+                                            )
   );
 end entity llrf_3hc_dsp;
 
@@ -158,7 +180,9 @@ architecture structural of llrf_3hc_dsp is
   signal  iq_demodulator_i_arr,
           iq_demodulator_q_arr,
           cic_i_arr,
-          cic_q_arr                 : t_slv_arr(
+          cic_q_arr,
+          lt_i_arr,
+          lt_q_arr                  : t_slv_arr(
                                         g_NUM_ADC_CHANNELS-1 downto 0
                                       )(
                                         g_ADC_DATA_WIDTH downto 0
@@ -167,7 +191,8 @@ architecture structural of llrf_3hc_dsp is
   signal  adc_data_valid_arr,
           iq_demodulator_valid_arr,
           cic_i_valid_arr,
-          cic_q_valid_arr           : std_logic_vector(
+          cic_q_valid_arr,
+          lt_valid_arr              : std_logic_vector(
                                         g_NUM_ADC_CHANNELS-1 downto 0
                                       ) := (others => '0');
 begin
@@ -218,7 +243,7 @@ begin
     ----------------------------------------------------------------------------
     -- CIC for I component
     ----------------------------------------------------------------------------
-    cmp_wb_cic_i : entity work.wb_cic
+    cmp_wb_cic_i : entity general_cores.wb_cic
       generic map (
         g_DATA_IN_WIDTH       => iq_demodulator_i_arr(chan)'length,
         g_DATA_OUT_WIDTH      => iq_demodulator_i_arr(chan)'length,
@@ -244,7 +269,7 @@ begin
     ----------------------------------------------------------------------------
     -- CIC for Q component
     ----------------------------------------------------------------------------
-    cmp_wb_cic_q : entity work.wb_cic
+    cmp_wb_cic_q : entity general_cores.wb_cic
       generic map (
         g_DATA_IN_WIDTH       => iq_demodulator_q_arr(chan)'length,
         g_DATA_OUT_WIDTH      => iq_demodulator_q_arr(chan)'length,
@@ -269,6 +294,35 @@ begin
       );
 
     ----------------------------------------------------------------------------
+    -- 2D Linear Transform
+    ----------------------------------------------------------------------------
+    cmp_wb_2d_linear_transform : entity general_cores.wb_2d_linear_transform
+      generic map (
+        g_X_Y_INPUT_INTEG_WIDTH    => g_ADC_DATA_WIDTH+1,
+        g_X_Y_INPUT_FRACT_WIDTH    => 0,
+        g_MATRIX_COEFF_INTEG_WIDTH => 16,
+        g_MATRIX_COEFF_FRACT_WIDTH => 16,
+        g_X_Y_OUTPUT_INTEG_WIDTH   => g_ADC_DATA_WIDTH+1,
+        g_X_Y_OUTPUT_FRACT_WIDTH   => 0,
+        g_REGISTER_INPUT           => true,
+        g_INTERFACE_MODE           => g_WB_INTERFACE_MODE,
+        g_ADDRESS_GRANULARITY      => g_WB_ADDRESS_GRANULARITY
+      )
+      port map (
+        clk_i                      => clk_sampling_i,
+        rst_i                      => rst_sys_i,
+        x_i                        => cic_i_arr(chan),
+        y_i                        => cic_q_arr(chan),
+        valid_i                    => cic_i_valid_arr(chan) and
+                                      cic_q_valid_arr(chan),
+        x_o                        => lt_i_arr(chan),
+        y_o                        => lt_q_arr(chan),
+        valid_o                    => lt_valid_arr(chan),
+        wb_i                       => wb_lt_wb_arr_i(chan),
+        wb_o                       => wb_lt_wb_arr_o(chan)
+      );
+
+    ----------------------------------------------------------------------------
     -- Diagnostics
     ----------------------------------------------------------------------------
     diag_adc_data_arr_o(chan) <= adc_data_arr(chan);
@@ -280,5 +334,8 @@ begin
     diag_cic_i_valid_arr_o(chan) <= cic_i_valid_arr(chan);
     diag_cic_q_arr_o(chan) <= cic_q_arr(chan);
     diag_cic_q_valid_arr_o(chan) <= cic_q_valid_arr(chan);
+    diag_lt_i_arr_o(chan) <= lt_i_arr(chan);
+    diag_lt_q_arr_o(chan) <= lt_q_arr(chan);
+    diag_lt_valid_arr_o(chan) <= lt_valid_arr(chan);
   end generate gen_rf_measurement_chain;
 end architecture structural;
